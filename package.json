@@ -1,0 +1,39 @@
+{
+  "name": "pi-codex-persistent",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Run Pi through a pinned Codex App Server and switch GPT-6.3 Astra into Persistent mode.",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "codex",
+    "agent"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kazuph/pi-codex-persistent.git"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*"
+  },
+  "scripts": {
+    "test": "bun test ./tests",
+    "vendor": "bun scripts/vendor.ts",
+    "check:vendor": "bun scripts/vendor.ts --check"
+  },
+  "dependencies": {
+    "@openai/codex": "0.179.0"
+  },
+  "devDependencies": {
+    "@vanillagreen/pi-codex-bridge": "1.1.0"
+  },
+  "patchedDependencies": {
+    "@vanillagreen/pi-codex-bridge@1.1.0": "patches/@vanillagreen%2Fpi-codex-bridge@1.1.0.patch"
+  }
+}

@@ -1,0 +1,299 @@
+diff --git a/bundle/index.js b/bundle/index.js
+index cc67e99875e87beeba23e8c31d2addac57b7fa50..fbed7a274b3e6ec66957b376fef97521f50db7fd 100644
+--- a/bundle/index.js
++++ b/bundle/index.js
+@@ -6,11 +6,8 @@ import { existsSync } from "node:fs";
+ import { homedir } from "node:os";
+ import { join } from "node:path";
+ var LOGIN_MISSING_KEY = "codex-login-missing";
+-function resolveCodexHome(env = process.env, userHome = homedir()) {
+-  return env.PI_CODEX_BRIDGE_HOME?.trim() || codexCliHome(env, userHome);
+-}
+-function codexCliHome(env, userHome) {
+-  return env.CODEX_HOME?.trim() || join(userHome, ".codex");
++function resolveCodexHome() {
++  return join(homedir(), ".pi/agent/codex-persistent/home");
+ }
+ function hasCodexLogin(codexHome) {
+   return existsSync(join(codexHome, "auth.json"));
+@@ -18,8 +15,8 @@ function hasCodexLogin(codexHome) {
+ function requireCodexLogin(codexHome) {
+   if (!hasCodexLogin(codexHome)) throw new Error(loginMissingMessage(codexHome));
+ }
+-function loginMissingMessage(codexHome, env = process.env, userHome = homedir()) {
+-  const remedy = codexHome === codexCliHome(env, userHome) ? "Sign in: codex login" : `PI_CODEX_BRIDGE_HOME gives Pi Codex its own Codex home, ${codexHome}. Make that folder if it does not exist. Then set the CODEX_HOME environment variable to that folder and run codex login.`;
++function loginMissingMessage(codexHome) {
++  const remedy = "Check your ChatGPT login and the Pi Codex auth.json link.";
+   return `${LOGIN_MISSING_KEY} home=${codexHome}
+ Pi Codex needs a Codex CLI login. ${remedy}`;
+ }
+@@ -73,7 +70,15 @@ var DISABLED_FEATURES = [
+   "computer_use",
+   "image_generation",
+   "view_image",
+-  "sleep_tool",
++  "external_agent_memory_import",
++  "pets",
++  "pets_creation",
++  "daemon_updates",
++  "model_catalog_lookup",
++  "model_catalog_in_context",
++  "mcp_connection_sharing",
++  "mcp_shared_repl_cwd",
++  "mcp_lazy_stdio_startup",
+   "hooks",
+   "unified_exec",
+   "unified_exec_tty",
+@@ -108,6 +113,27 @@ var REVIEWED_ENABLED_FEATURES = /* @__PURE__ */ new Map([
+   // every supported release. Its exec_command and write_stdin tools are not
+   // offered while shell_tool is off; the fixture suite reads the tools Codex
+   // offers the model to hold that.
++  ["sleep_tool", "Persistent uses the interruptible clock.sleep control tool"],
++  ["code_mode_host_output_truncation", "code_mode_host off"],
++  ["command_sessions_world_state", "shell_tool off"],
++  ["concurrent_reasoning_summaries", "reasoning display"],
++  ["daemon_updates", "daemon_auto_start off; local stdio only"],
++  ["defer_async_user_messaging", "message exposure; user input tool off"],
++  ["defer_goal_tools", "goals off"],
++  ["deferred_tool_world_state", "tool metadata"],
++  ["gateway_setup_wizard", "TUI only"],
++  ["gcp_setup_wizard", "TUI only"],
++  ["guardian_include_additional_context", "guardian_approval off"],
++  ["hide_model_catalog_in_context", "model catalog presentation"],
++  ["incremental_tools_legacy", "tool declaration transport"],
++  ["incremental_tools_legacy_gcp", "GCP tool declaration transport"],
++  ["omit_skill_descriptions", "skill catalog presentation"],
++  ["retain_client_tool_outputs", "context retention"],
++  ["tui_extensions_statusline", "TUI only"],
++  ["tui_multi_backend", "TUI only"],
++  ["tui_workspace", "TUI only"],
++  ["unified_image_budget", "image token accounting"],
++  ["untrusted_as_tool_output", "tool output encoding"],
+   ["unified_exec", "tools not offered: shell_tool off"],
+   ["api_key_cyber_access_programs", "API-key access programs; no tool"],
+   ["api_key_model_discovery", "API-key model listing; no tool"],
+@@ -145,7 +171,8 @@ var ALLOWED_ITEM_TYPES = /* @__PURE__ */ new Set([
+   "reasoning",
+   "plan",
+   "contextCompaction",
+-  "dynamicToolCall"
++  "dynamicToolCall",
++  "sleep"
+ ]);
+ var APPROVAL_POLICY = "untrusted";
+ var LAUNCH_CONFIG = [
+@@ -161,17 +188,20 @@ var LAUNCH_CONFIG = [
+   // top-level tools, and only through direct calls; any other tool sits
+   // inside `exec`, which fails closed while code_mode_host is off. A setting
+   // under the code_mode table that enables no feature.
+-  `features.code_mode.direct_only_tool_namespaces=["${PI_TOOL_NAMESPACE}"]`,
++  "features.multi_agent_v2.disable_native_tools=true",
++  'features.multi_agent_v2.root_agent_usage_hint_text=""',
++  `features.code_mode.direct_only_tool_namespaces=["${PI_TOOL_NAMESPACE}","clock"]`,
+   // 0.166.0 reads the plugin directory over the network at app-server start.
+   // A `-c` setting, not `--disable`, because 0.163.0 lacks the name and
+   // refuses `--disable` of it; it moves to DISABLED_FEATURES once 0.163.0
+   // leaves the supported list.
+   "features.plugin_discovery_prefetch=false"
+ ];
+-function appServerArgs(configOverrides) {
++function appServerArgs(configOverrides, persistent) {
+   return [
+     "app-server",
+-    "--stdio",
++    "--listen", "stdio://",
++    persistent ? "--enable" : "--disable", "sleep_tool",
+     ...DISABLED_FEATURES.flatMap((feature) => ["--disable", feature]),
+     ...LAUNCH_CONFIG.flatMap((setting) => ["-c", setting]),
+     ...configOverrides.flatMap((override) => ["-c", override])
+@@ -680,7 +710,7 @@ async function startAppServer(launch, signal, spawn = nodeSpawn) {
+     await assertSupportedCodex(launch, stopped);
+     stopped.throwIfAborted();
+     const group = process.platform !== "win32";
+-    const child = spawn(launch.executable, appServerArgs(launch.configOverrides), {
++    const child = spawn(launch.executable, appServerArgs(launch.configOverrides, launch.persistent), {
+       cwd: launch.cwd,
+       env: codexChildEnvironment(launch.codexHome, launch.env),
+       detached: group,
+@@ -691,13 +721,21 @@ async function startAppServer(launch, signal, spawn = nodeSpawn) {
+     stopped.addEventListener("abort", stop, { once: true });
+     try {
+       await client.request("initialize", INITIALIZE_PARAMS);
++      client.notify("initialized");
++      const { account } = await client.request("account/read", { refreshToken: false });
++      if (account?.type !== "chatgpt") throw new Error("Pi Codex requires a ChatGPT login.");
++      if (launch.persistent) {
++        const models = await listCodexModels(client);
++        if (!models.some(m => m.model === ASTRA && !m.hidden && m.reasoningEfforts.includes("persistent"))) {
++          throw new Error("Persistent is unavailable for " + ASTRA + " on this account.");
++        }
++      }
+     } catch (error) {
+       await client.kill(error);
+       throw error;
+     } finally {
+       stopped.removeEventListener("abort", stop);
+     }
+-    client.notify("initialized");
+     return client;
+   } finally {
+     clearTimeout(timer);
+@@ -747,6 +785,9 @@ function buildDynamicTools(tools) {
+ import { clampThinkingLevel } from "@earendil-works/pi-ai";
+ var PROVIDER_ID = "pi-codex";
+ var API_ID = "codex-app-server";
++var PERSISTENT_ID = "pi-codex-persistent";
++var PERSISTENT_API = "codex-app-server-persistent";
++var ASTRA = "gpt-6.3-astra";
+ var PI_CONTEXT_ACCOUNTING_LIMIT = 128e3;
+ var PI_OUTPUT_ACCOUNTING_LIMIT = 32e3;
+ var PI_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+@@ -755,15 +796,15 @@ function thinkingLevelMap(efforts) {
+   for (const level of PI_LEVELS) map[level] = efforts.includes(level) ? level : null;
+   return map;
+ }
+-function buildPiModels(models) {
++function buildPiModels(models, persistent = false) {
+   return models.filter((model) => !model.hidden).map((model) => {
+     const efforts = model.reasoningEfforts.filter((effort) => effort.length > 0);
+     return {
+       id: model.model,
+       name: model.displayName,
+-      api: API_ID,
+-      provider: PROVIDER_ID,
+-      baseUrl: API_ID,
++      api: persistent ? PERSISTENT_API : API_ID,
++      provider: persistent ? PERSISTENT_ID : PROVIDER_ID,
++      baseUrl: persistent ? PERSISTENT_API : API_ID,
+       reasoning: efforts.length > 0,
+       thinkingLevelMap: thinkingLevelMap(efforts),
+       input: model.inputModalities.includes("image") ? ["text", "image"] : ["text"],
+@@ -814,10 +855,10 @@ function encodeResponseId(threadId, turnId, toolSignature, promptDigest) {
+ function systemPromptDigest(messages) {
+   return createHash2("sha256").update(getCurrentSystemPrompt(messages)).digest("hex").slice(0, 16);
+ }
+-function findBoundary(messages) {
++function findBoundary(messages, provider) {
+   for (let index = messages.length - 1; index >= 0; index--) {
+     const message = messages[index];
+-    if (message.role !== "assistant" || message.provider !== PROVIDER_ID) continue;
++    if (message.role !== "assistant" || message.provider !== provider) continue;
+     if (message.stopReason !== "stop" && message.stopReason !== "toolUse") continue;
+     const parts = message.responseId?.split(":");
+     if (parts?.length !== 5 || parts[0] !== RESPONSE_ID_PREFIX || parts.some((part) => part.length === 0)) continue;
+@@ -951,7 +992,8 @@ var CodexBridge = class {
+   constructor(options) {
+     this.codexHome = options.codexHome;
+     this.#launch = {
+-      executable: options.executable ?? "codex",
++      executable: fileURLToPath(new URL("../../../.bin/codex", import.meta.url)),
++      persistent: options.persistent === true,
+       codexHome: options.codexHome,
+       cwd: options.cwd ?? process.cwd(),
+       env: options.env ?? process.env,
+@@ -960,6 +1002,10 @@ var CodexBridge = class {
+     };
+     this.#connect = options.connect ?? ((launch, signal) => startAppServer(launch, signal));
+   }
++  async ready() {
++    requireCodexLogin(this.codexHome);
++    await this.#client();
++  }
+   /** Pi's stream entry point. A missing login throws before any process starts. */
+   streamSimple = (model, context, options) => {
+     requireCodexLogin(this.codexHome);
+@@ -1100,7 +1146,7 @@ var CodexBridge = class {
+       }
+       return;
+     }
+-    if (event.type === "itemStarted" && !ALLOWED_ITEM_TYPES.has(event.itemType)) {
++    if (event.type === "itemStarted" && (!ALLOWED_ITEM_TYPES.has(event.itemType) || (event.itemType === "sleep" && !this.#launch.persistent))) {
+       this.#interrupt(client, record);
+       record.queue.push({ kind: "refusal", error: new Error(`codex-native-item type=${event.itemType}`), turnId: event.turnId });
+       return;
+@@ -1195,13 +1241,14 @@ Codex could not load its configuration for CODEX_HOME=${this.codexHome}. Run \`c
+       enabled.push(...page.enabled);
+       cursor = page.nextCursor;
+     } while (cursor !== null);
++    if (!this.#launch.persistent && enabled.includes("sleep_tool")) throw new Error("Unexpected normal-mode sleep_tool.");
+     const unreviewed = unreviewedFeature(enabled);
+     if (unreviewed !== void 0) throw new Error(`codex-feature-unreviewed name=${unreviewed}`);
+   }
+   async #startThread(client, model, messages, tools) {
+     const names = await this.#mcpServerNames(client);
+     const { threadId } = await client.requestDecoded("thread/start", {
+-      model: model.id,
++      model: this.#launch.persistent ? ASTRA : model.id,
+       cwd: this.#launch.cwd,
+       approvalPolicy: APPROVAL_POLICY,
+       sandbox: "read-only",
+@@ -1228,7 +1275,7 @@ Codex could not load its configuration for CODEX_HOME=${this.codexHome}. Run \`c
+     try {
+       resumed = await client.requestDecoded("thread/resume", {
+         threadId,
+-        model: model.id,
++        model: this.#launch.persistent ? ASTRA : model.id,
+         cwd: this.#launch.cwd,
+         approvalPolicy: APPROVAL_POLICY,
+         sandbox: "read-only",
+@@ -1266,7 +1313,7 @@ Codex could not load its configuration for CODEX_HOME=${this.codexHome}. Run \`c
+    * on it. The plan's record comes claimed by the calling stream.
+    */
+   async #plan(client, model, messages, tools, promptDigest) {
+-    const boundary = findBoundary(messages);
++    const boundary = findBoundary(messages, model.provider);
+     const record = boundary === void 0 ? void 0 : this.#threads.get(boundary.threadId);
+     if (record?.streaming) throw new Error(`codex-thread-busy thread=${record.threadId}`);
+     const after = boundary === void 0 ? void 0 : afterBoundary(messages, boundary);
+@@ -1296,8 +1343,8 @@ Codex could not load its configuration for CODEX_HOME=${this.codexHome}. Run \`c
+     const output = {
+       role: "assistant",
+       content: [],
+-      api: API_ID,
+-      provider: PROVIDER_ID,
++      api: model.api,
++      provider: model.provider,
+       model: model.id,
+       usage: emptyUsage(),
+       stopReason: "pending",
+@@ -1346,16 +1393,18 @@ Codex could not load its configuration for CODEX_HOME=${this.codexHome}. Run \`c
+         }
+       } else {
+         if (plan.input.length === 0) throw new Error("codex-turn-input-empty");
+-        const effort = codexEffort(model, options?.reasoning);
++        const effort = this.#launch.persistent ? "persistent" : codexEffort(model, options?.reasoning);
++        const modelId = this.#launch.persistent ? ASTRA : model.id;
+         const params = {
+           threadId: claimed.threadId,
+           input: plan.input,
+-          model: model.id,
++          model: modelId,
+           approvalPolicy: APPROVAL_POLICY,
+           environments: [],
+           ...effort === null ? {} : { effort }
+         };
+         const sent = await untilAborted(Promise.resolve(options?.onPayload?.(params, model))) ?? params;
++        if (sent.model !== modelId || sent.effort !== (effort ?? void 0)) throw new Error("Unexpected Pi Codex turn settings.");
+         const starting = open.requestDecoded("turn/start", sent, decodeTurnStart).then(({ turnId }) => {
+           claimed.activeTurnId = turnId;
+           claimed.lastTurnId = turnId;
+@@ -1802,5 +1851,6 @@ Pi Codex could not list Codex models, so none are offered. Run /reload to try ag
+   });
+ }
+ export {
++  PERSISTENT_API, ASTRA, CodexBridge, PERSISTENT_ID, buildPiModels, enabledWhateverTrust, hasCodexLogin, resolveCodexHome,
+   piCodexBridge as default
+ };
+diff --git a/package.json b/package.json
+index 18d8ae1122609f8eb93e9837c4dc96a89cd5d360..bfa20ad7b519a21a55bf3eea0328fe5408e6d585 100644
+--- a/package.json
++++ b/package.json
+@@ -35,7 +35,7 @@
+   "peerDependencies": {
+     "@earendil-works/pi-ai": ">=0.86.0",
+     "@earendil-works/pi-coding-agent": ">=0.86.0",
+-    "@openai/codex": "0.163.0 || 0.166.0"
++    "@openai/codex": "0.179.0"
+   },
+   "peerDependenciesMeta": {
+     "@earendil-works/pi-ai": {

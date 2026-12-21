@@ -1,0 +1,17 @@
+{
+  "name": "@vanillagreen/pi-codex-bridge",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vanillagreencom/kendex.git",
+    "directory": "pi-extensions/pi-codex-bridge"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": ">=0.86.0",
+    "@earendil-works/pi-coding-agent": ">=0.86.0",
+    "@openai/codex": "0.179.0"
+  }
+}
